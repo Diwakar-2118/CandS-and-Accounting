@@ -1,6 +1,6 @@
 import { Alert, Box, Button, Checkbox, FormControlLabel, Grid, Typography } from '@mui/material';
 import { useState } from 'react';
-import { get, post, Row } from '../api';
+import { get, hasRole, post, Row } from '../api';
 import { ProcessorLines } from '../components/Charts';
 import { DataTable, JsonDialog, KpiCard, Loadable, useAsync } from '../components/Common';
 import { asParams, useFilters } from '../components/FilterContext';
@@ -44,20 +44,6 @@ function ProcessorPanel({ code, filters, version }: { code: string; filters: Fil
   );
 }
 
-export function Recon() {
-  const { filters, version } = useFilters();
-  const r = useAsync(() => get<Row[]>('/recon/payu', asParams(filters)), [version, JSON.stringify(filters)]);
-  return (
-    <Box>
-      <Typography variant="h5" sx={{ mb: 2 }}>Reconciliation - PayU</Typography>
-      <Loadable state={r}>
-        <DataTable title="PayU recon vs C&S (R16)" rows={r.data ?? []} columns={['outcome', 'subjectKey', 'message', 'businessDate']}
-          exportList="payu" exportParams={asParams(filters)} />
-      </Loadable>
-    </Box>
-  );
-}
-
 export function Runs() {
   const { version, refresh, meta, filters } = useFilters();
   const runs = useAsync(() => get<Row[]>('/runs'), [version]);
@@ -84,7 +70,8 @@ export function Runs() {
           <FormControlLabel key={g} label={g} control={<Checkbox checked={groups.includes(g)}
             onChange={(e) => setGroups(e.target.checked ? [...groups, g] : groups.filter((x) => x !== g))} />} />
         ))}
-        <Button variant="contained" disabled={meta?.running || groups.length === 0} onClick={trigger}>Run validation</Button>
+        <Button variant="contained" disabled={meta?.running || groups.length === 0 || !hasRole('OPERATOR', 'ADMIN')} onClick={trigger}>Run validation</Button>
+        {!hasRole('OPERATOR', 'ADMIN') && <Typography variant="caption" color="text.secondary">Operator role needed to start runs</Typography>}
         <Button onClick={refresh}>Refresh</Button>
         <Typography variant="caption" color="text.secondary">Schedule: transactions every 15 min, files hourly, ledger daily (configurable; enable with MONITOR_SCHEDULE_ENABLED).</Typography>
       </Box>

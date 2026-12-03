@@ -27,7 +27,7 @@ services:
       postgres:
         condition: service_healthy
     volumes:
-      - ./payu-recon:/data/payu-recon:ro
+      - ./recon:/data/recon:ro
 
   dashboard:
     build: ./dashboard

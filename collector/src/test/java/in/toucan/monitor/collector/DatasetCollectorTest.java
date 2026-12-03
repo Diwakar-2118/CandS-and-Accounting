@@ -135,6 +135,17 @@ class DatasetCollectorTest {
     }
 
     @Test
+    void overlappingPagesAreFlaggedPartialNotComplete() {
+        // Server ignores pageNo and repeats page 0: 3 reported, only 2 distinct ever returned.
+        ToucanClients c = clients(b -> "{\"success\":true,\"statusCode\":200,\"totalCount\":3,"
+                + "\"responseObject\":[{\"id\":1},{\"id\":2}]}");
+        CollectionResult r = c.collector.collect(Datasets.get(Datasets.CS_TRANSACTIONS), null, null, Map.of());
+        assertThat(r.ok()).isTrue();
+        assertThat(r.truncated()).isTrue();
+        assertThat(r.error()).contains("2 distinct of 3 reported");
+    }
+
+    @Test
     void hashIsIndependentOfKeyOrder() throws Exception {
         ToucanClients c = clients(b -> "{}");
         assertThat(c.collector.hash(om.readTree("{\"a\":1,\"b\":{\"x\":1,\"y\":2}}")))

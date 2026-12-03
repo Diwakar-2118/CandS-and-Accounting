@@ -50,6 +50,11 @@ public final class Repos {
         List<SourceRecordEntity> findByDatasetAndKeys(@Param("ds") String ds, @Param("keys") Collection<String> keys);
 
         long countByDataset(String dataset);
+
+        Page<SourceRecordEntity> findByDataset(String dataset, Pageable p);
+
+        @Query("select r from SourceRecordEntity r where r.dataset = :ds and lower(r.payload) like lower(concat('%', :q, '%'))")
+        Page<SourceRecordEntity> search(@Param("ds") String ds, @Param("q") String q, Pageable p);
     }
 
     public interface HistoryRepo extends JpaRepository<SourceRecordHistoryEntity, Long> {

@@ -29,11 +29,13 @@ public class ApiController {
     private final Repos.ProcessorRepo processors;
     private final Repos.AuditRepo auditRepo;
     private final VolumeService volume;
+    private final ProcessorReconLoader recon;
 
     public ApiController(QueryService q, KpiService kpis, RunService runs, MappingService mappings,
                          ExportService export, AuditService audit, Repos.ProcessorRepo processors,
-                         Repos.AuditRepo auditRepo, VolumeService volume) {
+                         Repos.AuditRepo auditRepo, VolumeService volume, ProcessorReconLoader recon) {
         this.volume = volume;
+        this.recon = recon;
         this.q = q;
         this.kpis = kpis;
         this.runs = runs;
@@ -88,6 +90,19 @@ public class ApiController {
         out.put("from", params.getOrDefault("from", runs.defaultFrom().toString()));
         out.put("to", params.getOrDefault("to", runs.today().toString()));
         return out;
+    }
+
+    /** Data Explorer: every C&S and Accounting dataset with status and record counts. */
+    @GetMapping("/datasets")
+    public List<Map<String, Object>> datasets() {
+        return q.datasets();
+    }
+
+    @GetMapping("/datasets/{key}/records")
+    public Map<String, Object> datasetRecords(@PathVariable String key, @RequestParam(required = false) String q,
+                                              @RequestParam(defaultValue = "0") int page,
+                                              @RequestParam(defaultValue = "50") int size) {
+        return this.q.datasetPage(key, q, page, size);
     }
 
     @GetMapping("/charts")
@@ -166,9 +181,10 @@ public class ApiController {
                 "fiscalYears", q.datasetRows(Datasets.ACC_FISCAL_YEARS));
     }
 
-    @GetMapping("/recon/payu")
-    public List<Map<String, Object>> payu(@RequestParam Map<String, String> p) {
-        return q.validation("R16", null, null, filters(p), true);
+    /** Reconciliation per processor (SMART_PAY, PAYU, ICICI, Airtel_DQR, Airtel_SQR first, then others). */
+    @GetMapping("/recon/processors")
+    public List<Map<String, Object>> reconProcessors(@RequestParam Map<String, String> p) {
+        return q.processorRecon(filters(p), recon.configuredProcessors());
     }
 
     @GetMapping("/runs")
@@ -228,7 +244,7 @@ public class ApiController {
                         "details", String.valueOf(a.details))).toList();
     }
 
-    /** Export any list. list = transactions|files|validation|matrix|mappings|trial-balance|adjustments|periods|runs|alerts|payu. */
+    /** Export any list. list = transactions|files|validation|matrix|mappings|trial-balance|adjustments|periods|runs|alerts|recon|dataset. */
     @GetMapping("/export/{list}")
     public void export(@PathVariable String list, @RequestParam(defaultValue = "csv") String format,
                        @RequestParam Map<String, String> p, HttpServletResponse resp) throws IOException {
@@ -245,11 +261,23 @@ public class ApiController {
             case "periods" -> q.datasetRows(Datasets.ACC_PERIODS);
             case "runs" -> q.runs(500);
             case "alerts" -> q.alerts();
-            case "payu" -> q.validation("R16", null, null, f, true);
+            case "recon" -> q.processorRecon(f, recon.configuredProcessors());
+            case "dataset" -> {
+                // Whole dataset (or its search result), flattened; raw payload column dropped for readability.
+                Map<String, Object> pg = q.datasetPage(p.getOrDefault("key", ""), p.get("q"), 0, 500);
+                long total = ((Number) pg.get("total")).longValue();
+                List<Map<String, Object>> all = new ArrayList<>();
+                for (int i = 0; i * 500L < total; i++) {
+                    @SuppressWarnings("unchecked")
+                    List<Map<String, Object>> chunk = (List<Map<String, Object>>) q.datasetPage(p.get("key"), p.get("q"), i, 500).get("rows");
+                    chunk.forEach(r -> { Map<String, Object> c = new LinkedHashMap<>(r); c.remove("payload"); all.add(c); });
+                }
+                yield all;
+            }
             default -> throw new IllegalArgumentException("Unknown list " + list);
         };
         audit.log("EXPORT", list + " " + format + " rows=" + rows.size() + " " + f);
-        String name = list + "-" + f.from() + "_" + f.to();
+        String name = ("dataset".equals(list) ? String.valueOf(p.get("key")).replace('.', '-') : list) + "-" + f.from() + "_" + f.to();
         if ("xlsx".equalsIgnoreCase(format)) {
             resp.setContentType("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
             resp.setHeader("Content-Disposition", "attachment; filename=\"" + name + ".xlsx\"");

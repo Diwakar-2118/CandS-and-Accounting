@@ -42,7 +42,7 @@ Field names marked **(cfg)** are not confirmed yet. They are set in `monitor.fie
 | R13 adjustments | ledger adjustments | ΣDR ≠ ΣCR per entry | source down |
 | R14 periods | periods, fiscal years | exactly one OPEN period covers today; no gaps or overlaps; each period inside a fiscal year; a period that starts in the FY's first month starts on the FY start date | source down |
 | R15 running balance | `getDetailsEntry` per `monitor.statement-ledgers` | bal(i) = bal(i−1) + DR − CR (DR positive) | no ledgers configured |
-| R16 PayU recon | recon CSV (cfg) + transactions with `platformType` PAYU | per date: count, Σ amount, Σ net | recon source not configured |
+| R16 processor recon | each processor's recon CSV (cfg) + transactions with that `platformType` (SMART_PAY, PAYU, ICICI, Airtel_DQR, Airtel_SQR, others) | per processor and date: count, Σ amount, Σ net | per processor: recon source not configured |
 
 ## Correlation keys
 
@@ -67,4 +67,4 @@ Changed content goes to `source_record_history`. Each run stores one `dataset_sn
 
 ## The "14 reports" in the original brief
 
-The original brief's list of 14 reports was not provided with this prompt. Every list (transactions, files by category, validation results, matrix, mappings, trial balance, adjustments, periods, runs, alerts and PayU recon) exports to CSV and XLSX at `/api/export/{list}`, with source columns and rule outcomes. Once the business lists the 14 reports, each can be mapped to one of these exports or added as a new one.
+The original brief's list of 14 reports was not provided with this prompt. Every list (transactions, files by category, validation results, matrix, mappings, trial balance, adjustments, periods, runs, alerts, processor reconciliation and every raw dataset) exports to CSV and XLSX at `/api/export/{list}`, with source columns and rule outcomes. Once the business lists the 14 reports, each can be mapped to one of these exports or added as a new one.

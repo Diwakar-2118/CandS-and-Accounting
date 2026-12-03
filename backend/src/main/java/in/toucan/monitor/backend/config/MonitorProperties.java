@@ -14,7 +14,7 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * monitor.* settings. Business inputs (SLAs, JV window, expected-file calendar, PayU recon source,
+ * monitor.* settings. Business inputs (SLAs, JV window, expected-file calendar, per-processor recon sources,
  * unconfirmed field names) default to "not supplied" so the dependent checks report NOT_EVALUATED.
  */
 @ConfigurationProperties(prefix = "monitor")
@@ -39,7 +39,8 @@ public class MonitorProperties {
     /** Ledger values to send as entryType to the Accounting-Entry statement (confirm the value format first). */
     private List<String> statementLedgers = new ArrayList<>();
     private Schedule schedule = new Schedule();
-    private PayuRecon payuRecon = new PayuRecon();
+    /** Recon file source per processor code (platformType), e.g. processor-recon.SMART_PAY.directory. */
+    private Map<String, ReconSource> processorRecon = new HashMap<>();
     private List<User> users = new ArrayList<>();
     /** Report types the business expects each day (for "reports generated vs expected"). Empty = not supplied. */
     private List<String> expectedDailyReports = new ArrayList<>();
@@ -82,10 +83,10 @@ public class MonitorProperties {
     }
 
     /**
-     * PayU recon CSV source. Disabled until the business confirms where the file lives and its
-     * column names; no column names are assumed.
+     * One processor's recon CSV source (SMART_PAY, PAYU, ICICI, Airtel_DQR, Airtel_SQR, ...). Disabled
+     * until the business confirms where the file lives and its column names; no column names are assumed.
      */
-    public static class PayuRecon {
+    public static class ReconSource {
         private boolean enabled = false;
         private String directory;
         private String fileGlob = "*.csv";
@@ -143,8 +144,8 @@ public class MonitorProperties {
     public void setStatementLedgers(List<String> v) { statementLedgers = v; }
     public Schedule getSchedule() { return schedule; }
     public void setSchedule(Schedule v) { schedule = v; }
-    public PayuRecon getPayuRecon() { return payuRecon; }
-    public void setPayuRecon(PayuRecon v) { payuRecon = v; }
+    public Map<String, ReconSource> getProcessorRecon() { return processorRecon; }
+    public void setProcessorRecon(Map<String, ReconSource> v) { processorRecon = v; }
     public List<User> getUsers() { return users; }
     public void setUsers(List<User> v) { users = v; }
     public List<String> getExpectedDailyReports() { return expectedDailyReports; }

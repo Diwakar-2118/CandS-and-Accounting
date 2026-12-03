@@ -12,77 +12,97 @@ import in.toucan.monitor.engine.RuleContext;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
-import java.util.HashMap;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
+import java.util.*;
 
 import static in.toucan.monitor.collector.Datasets.CS_TRANSACTIONS;
 
-/** Rule 16: PayU recon file vs C&S. */
+/** Rule 16: each processor's recon file vs C&S. */
 public final class ReconRules {
 
     private ReconRules() {
     }
 
     /**
-     * R16: per business date, PayU recon totals (count, transaction amount, net amount) vs C&S
-     * transactions with platformType PAYU. Fee/tax/settlement totals are carried in evidence; comparing
-     * them to PU TT postings needs the PU mappings confirmed and is reported by R09.
+     * R16: for every processor (platformType) in C&S data - SMART_PAY, PAYU, ICICI, Airtel_DQR,
+     * Airtel_SQR and any other - compare the processor's own recon-file totals per business date
+     * (count, transaction amount, net amount) with C&S. A processor without a configured recon source
+     * gets its own NOT_EVALUATED row, so the gap is visible per processor rather than hidden.
      */
-    public static final class PayuRecon implements Rule {
+    public static final class ProcessorRecon implements Rule {
         public String id() { return "R16"; }
-        public String name() { return "PayU recon file vs C&S"; }
+        public String name() { return "Processor recon file vs C&S"; }
         public String category() { return "RECON"; }
+
+        record Agg(long[] count, BigDecimal[] amounts) {
+        }
 
         public List<RuleResult> evaluate(RuleContext ctx) {
             Results r = new Results(this);
             Fields f = ctx.f();
             var refs = List.of(ctx.datasetRef(CS_TRANSACTIONS));
-            if (!ctx.data().payuReconConfigured()) {
-                return r.notEvaluated("PayU recon file source not confirmed (Recon app, Payment Files or SFTP). "
-                        + "Configure monitor.payu-recon once the business confirms it.", refs);
-            }
             Optional<String> down = ctx.unavailable(CS_TRANSACTIONS);
             if (down.isPresent()) return r.notEvaluated(down.get(), refs);
-            Map<LocalDate, long[]> cnt = new HashMap<>();
-            Map<LocalDate, BigDecimal[]> amt = new HashMap<>();
+
+            // C&S side: per processor, per date.
+            Map<String, Map<LocalDate, Agg>> cs = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
             for (Rec rec : ctx.records(CS_TRANSACTIONS)) {
                 JsonNode t = rec.payload();
                 String p = f.text(t, "txn.platform");
-                if (p == null || !ctx.config().payuPlatformValues().contains(p.toUpperCase())) continue;
                 LocalDate d = f.date(t, "txn.salesDateTime").orElse(null);
-                if (d == null) continue;
-                cnt.computeIfAbsent(d, k -> new long[1])[0]++;
-                BigDecimal[] a = amt.computeIfAbsent(d, k -> new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
-                a[0] = a[0].add(f.decimal(t, "txn.amount").orElse(BigDecimal.ZERO));
-                a[1] = a[1].add(f.decimal(t, "txn.netAmount").orElse(BigDecimal.ZERO));
+                if (p == null || d == null) continue;
+                Agg a = cs.computeIfAbsent(p, k -> new TreeMap<>())
+                        .computeIfAbsent(d, k -> new Agg(new long[1], new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO}));
+                a.count()[0]++;
+                a.amounts()[0] = a.amounts()[0].add(f.decimal(t, "txn.amount").orElse(BigDecimal.ZERO));
+                a.amounts()[1] = a.amounts()[1].add(f.decimal(t, "txn.netAmount").orElse(BigDecimal.ZERO));
             }
-            for (ReconTotals rt : ctx.data().payuRecon()) {
-                if (!ctx.inWindow(rt.date())) continue;
-                long csCount = cnt.getOrDefault(rt.date(), new long[1])[0];
-                BigDecimal[] a = amt.getOrDefault(rt.date(), new BigDecimal[]{BigDecimal.ZERO, BigDecimal.ZERO});
-                Map<String, Object> det = new LinkedHashMap<>();
-                det.put("recon.count", rt.count());
-                det.put("cs.count", csCount);
-                det.put("recon.totalAmount", String.valueOf(rt.totalAmount()));
-                det.put("cs.txnAmount", a[0].toPlainString());
-                det.put("recon.netAmount", String.valueOf(rt.netAmount()));
-                det.put("cs.netAmount", a[1].toPlainString());
-                det.put("recon.processingFees", String.valueOf(rt.processingFees()));
-                det.put("recon.serviceTax", String.valueOf(rt.serviceTax()));
-                det.put("recon.settlementAmount", String.valueOf(rt.settlementAmount()));
-                BigDecimal tol = ctx.config().tolerance();
-                boolean ok = rt.count() == csCount
-                        && (rt.totalAmount() == null || rt.totalAmount().subtract(a[0]).abs().compareTo(tol) <= 0)
-                        && (rt.netAmount() == null || rt.netAmount().subtract(a[1]).abs().compareTo(tol) <= 0);
-                Evidence ev = new Evidence("recon totals", "C&S totals", List.of(rt.source(), ctx.datasetRef(CS_TRANSACTIONS)), det);
-                if (ok) r.add("PAYU " + rt.date(), Outcome.PASS, "PayU totals match C&S", "PAYU", rt.date(), null, null, ev);
-                else r.add("PAYU " + rt.date(), Outcome.FAIL, "PayU recon differs from C&S for " + rt.date(), "PAYU",
-                        rt.date(), null, null, ev);
+            Map<String, List<ReconTotals>> files = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+            files.putAll(ctx.data().processorRecon());
+            Set<String> processors = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            processors.addAll(cs.keySet());
+            processors.addAll(files.keySet());
+            List<String> notConfigured = new ArrayList<>();
+
+            for (String p : processors) {
+                if (!files.containsKey(p)) {
+                    notConfigured.add(p);
+                    Map<LocalDate, Agg> days = cs.getOrDefault(p, Map.of());
+                    long n = days.values().stream().mapToLong(a -> a.count()[0]).sum();
+                    r.add(p, Outcome.NOT_EVALUATED, "Recon file source not configured for " + p
+                                    + " (" + n + " C&S transactions in window)", p, null, null, null,
+                            new Evidence("processor recon file", "not configured", refs, Map.of("csTransactions", n)));
+                    continue;
+                }
+                for (ReconTotals rt : files.get(p)) {
+                    if (!ctx.inWindow(rt.date())) continue;
+                    Agg a = cs.getOrDefault(p, Map.of()).get(rt.date());
+                    long csCount = a == null ? 0 : a.count()[0];
+                    BigDecimal csAmt = a == null ? BigDecimal.ZERO : a.amounts()[0];
+                    BigDecimal csNet = a == null ? BigDecimal.ZERO : a.amounts()[1];
+                    Map<String, Object> det = new LinkedHashMap<>();
+                    det.put("recon.count", rt.count());
+                    det.put("cs.count", csCount);
+                    det.put("recon.totalAmount", String.valueOf(rt.totalAmount()));
+                    det.put("cs.txnAmount", csAmt.toPlainString());
+                    det.put("recon.netAmount", String.valueOf(rt.netAmount()));
+                    det.put("cs.netAmount", csNet.toPlainString());
+                    det.put("recon.processingFees", String.valueOf(rt.processingFees()));
+                    det.put("recon.serviceTax", String.valueOf(rt.serviceTax()));
+                    det.put("recon.settlementAmount", String.valueOf(rt.settlementAmount()));
+                    BigDecimal tol = ctx.config().tolerance();
+                    boolean ok = rt.count() == csCount
+                            && (rt.totalAmount() == null || rt.totalAmount().subtract(csAmt).abs().compareTo(tol) <= 0)
+                            && (rt.netAmount() == null || rt.netAmount().subtract(csNet).abs().compareTo(tol) <= 0);
+                    Evidence ev = new Evidence("recon file totals", "C&S totals",
+                            List.of(rt.source(), ctx.datasetRef(CS_TRANSACTIONS)), det);
+                    r.add(p + " " + rt.date(), ok ? Outcome.PASS : Outcome.FAIL,
+                            ok ? p + " recon matches C&S" : p + " recon differs from C&S for " + rt.date(),
+                            p, rt.date(), null, null, ev);
+                }
             }
-            return r.finish(null, refs);
+            String note = notConfigured.isEmpty() ? null
+                    : "Recon file source not configured for: " + String.join(", ", notConfigured) + ".";
+            return r.finish(note, refs);
         }
     }
 }

@@ -416,6 +416,118 @@ public class QueryService {
         return out;
     }
 
+    /** Processors shown first on the Reconciliation screen, in this order; any others follow by value. */
+    public static final List<String> RECON_PRIORITY = List.of("SMART_PAY", "PAYU", "ICICI", "Airtel_DQR", "Airtel_SQR");
+
+    /**
+     * Per-processor reconciliation summary for the window: C&S totals and outcomes, settlement with the
+     * scheme, merchant payout, Accounting confirmation, and the processor's recon-file check (R16).
+     */
+    public List<Map<String, Object>> processorRecon(Filters f, java.util.Set<String> reconConfigured) {
+        Map<String, List<CsTxnEntity>> by = new HashMap<>();
+        for (CsTxnEntity t : transactionsAll(f)) by.computeIfAbsent(String.valueOf(t.platformType), k -> new ArrayList<>()).add(t);
+        RECON_PRIORITY.forEach(p -> by.putIfAbsent(p, new ArrayList<>()));
+        Map<String, List<RuleResultEntity>> r16 = new HashMap<>();
+        for (RuleResultEntity r : latestResults("R16")) {
+            if (r.processor != null) r16.computeIfAbsent(r.processor, k -> new ArrayList<>()).add(r);
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (var e : by.entrySet()) {
+            String p = e.getKey();
+            List<CsTxnEntity> ts = e.getValue();
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("processor", p);
+            m.put("priority", RECON_PRIORITY.contains(p));
+            m.put("transactions", ts.size());
+            BigDecimal amt = ts.stream().map(t -> t.txnAmount).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+            m.put("amount", amt);
+            long approved = ts.stream().filter(t -> "SUCCESS".equalsIgnoreCase(t.txnStatus)).count();
+            long declined = ts.stream().filter(t -> "FAILED".equalsIgnoreCase(t.txnStatus)).count();
+            m.put("approved", approved);
+            m.put("declined", declined);
+            m.put("approvalRate", approved + declined == 0 ? null : Math.round(1000.0 * approved / (approved + declined)) / 10.0);
+            m.put("settled", ts.stream().filter(t -> "SETTLED".equals(t.settlementStatus)).count());
+            m.put("notSettled", ts.stream().filter(t -> "NOT_SETTLED".equals(t.settlementStatus)).count());
+            m.put("paidOut", ts.stream().filter(t -> "COMPLETED".equals(t.paymentReleaseStatus)).count());
+            m.put("payoutPending", ts.stream().filter(t -> "PENDING".equals(t.paymentReleaseStatus)).count());
+            Map<String, Long> acc = new TreeMap<>();
+            ts.forEach(t -> acc.merge(Optional.ofNullable(t.accountingStatus).orElse("NOT_CHECKED"), 1L, Long::sum));
+            m.put("accounting", acc);
+            long checked = acc.entrySet().stream().filter(x -> !x.getKey().equals("NOT_CHECKED")).mapToLong(Map.Entry::getValue).sum();
+            m.put("accountingConfirmedPct", checked == 0 ? null : Math.round(1000.0 * acc.getOrDefault("COMPLETED", 0L) / checked) / 10.0);
+            boolean configured = reconConfigured.stream().anyMatch(x -> x.equalsIgnoreCase(p));
+            m.put("reconFileConfigured", configured);
+            List<RuleResultEntity> rs = r16.getOrDefault(p, List.of());
+            long pass = rs.stream().filter(r -> "PASS".equals(r.outcome)).count();
+            long fail = rs.stream().filter(r -> "FAIL".equals(r.outcome)).count();
+            m.put("reconStatus", !configured ? "Recon file not configured"
+                    : rs.isEmpty() ? "Configured, not yet checked" : fail > 0 ? fail + " day(s) differ" : pass + " day(s) match");
+            m.put("reconResults", rs.stream().map(this::resultRow).toList());
+            out.add(m);
+        }
+        out.sort(Comparator.comparing((Map<String, Object> m) -> {
+            int i = RECON_PRIORITY.indexOf((String) m.get("processor"));
+            return i < 0 ? 100 : i;
+        }).thenComparing(m -> ((BigDecimal) m.get("amount")).negate()));
+        return out;
+    }
+
+    /** Every catalogued dataset with its collection status and stored record count (Data Explorer). */
+    public List<Map<String, Object>> datasets() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (var spec : Datasets.all()) {
+            Map<String, Object> m = stateMap(spec.key());
+            m.put("system", spec.system().name());
+            m.put("records", records.countByDataset(spec.key()));
+            m.put("group", spec.key().startsWith("cs.") ? "Clearing & Settlement" : "Accounting");
+            m.put("collected", !CollectionService.NOT_COLLECTED.contains(spec.key()));
+            m.put("perQuery", spec.snapshot());
+            out.add(m);
+        }
+        return out;
+    }
+
+    /** One page of a dataset's records, flattened for a table; q searches the whole (masked) record. */
+    public Map<String, Object> datasetPage(String ds, String q, int page, int size) {
+        if (Datasets.find(ds).isEmpty()) throw new NoSuchElementException("Unknown dataset " + ds);
+        PageRequest pr = PageRequest.of(Math.max(0, page), Math.min(Math.max(1, size), 500), Sort.by("id"));
+        Page<SourceRecordEntity> p = Filters.has(q) ? records.search(ds, q.trim(), pr) : records.findByDataset(ds, pr);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("dataset", stateMap(ds));
+        out.put("total", p.getTotalElements());
+        out.put("page", p.getNumber());
+        out.put("size", p.getSize());
+        out.put("rows", p.getContent().stream().map(this::flatRow).toList());
+        return out;
+    }
+
+    /** Flattens one level of nesting (e.g. txnAmount.value); per-query snapshots show query + row count. */
+    Map<String, Object> flatRow(SourceRecordEntity r) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        JsonNode n = read(r.payload);
+        boolean snapshot = Datasets.find(r.dataset).map(s -> s.snapshot()).orElse(false);
+        if (snapshot) {
+            n.path("query").fields().forEachRemaining(e -> m.put("query." + e.getKey(), e.getValue().asText()));
+            m.put("rows", n.path("rows").size());
+            if (n.has("netZero")) m.put("netZero", n.path("netZero").asText());
+        } else {
+            n.fields().forEachRemaining(e -> {
+                JsonNode v = e.getValue();
+                if (v.isObject()) v.fields().forEachRemaining(x -> m.put(e.getKey() + "." + x.getKey(),
+                        x.getValue().isValueNode() ? x.getValue().asText() : x.getValue().toString()));
+                else if (v.isArray()) m.put(e.getKey(), "[" + v.size() + " items]");
+                else m.put(e.getKey(), v.isNull() ? null : v.asText());
+            });
+        }
+        m.put("_recordId", r.id);
+        m.put("_recordKey", r.naturalKey);
+        m.put("_retrievedAt", r.retrievedAt);
+        m.put("_endpoint", r.endpoint);
+        m.put("_system", r.systemName);
+        m.put("payload", tree(r.payload));
+        return m;
+    }
+
     public List<Map<String, Object>> datasetRows(String ds) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (SourceRecordEntity r : records.findByDataset(ds)) {

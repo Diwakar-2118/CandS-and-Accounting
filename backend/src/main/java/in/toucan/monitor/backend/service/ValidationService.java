@@ -27,21 +27,21 @@ public class ValidationService {
     private final Repos.TxnRepo txns;
     private final Repos.ResultRepo results;
     private final MappingService mappings;
-    private final PayuReconLoader payu;
+    private final ProcessorReconLoader recon;
     private final MonitorProperties props;
     private final ObjectMapper om;
     private final Clock clock;
     private final RuleEngine engine = RuleEngine.standard();
 
     public ValidationService(Repos.SnapshotRepo snapshots, Repos.SourceRecordRepo records, Repos.TxnRepo txns,
-                             Repos.ResultRepo results, MappingService mappings, PayuReconLoader payu,
+                             Repos.ResultRepo results, MappingService mappings, ProcessorReconLoader recon,
                              MonitorProperties props, ObjectMapper om, Clock clock) {
         this.snapshots = snapshots;
         this.records = records;
         this.txns = txns;
         this.results = results;
         this.mappings = mappings;
-        this.payu = payu;
+        this.recon = recon;
         this.props = props;
         this.om = om;
         this.clock = clock;
@@ -52,7 +52,7 @@ public class ValidationService {
 
     @Transactional
     public Summary validate(Long runId, LocalDate from, LocalDate to) {
-        DbDataView view = new DbDataView(snapshots, records, txns, om, from, to, mappings.engineMappings(), payu);
+        DbDataView view = new DbDataView(snapshots, records, txns, om, from, to, mappings.engineMappings(), recon);
         RuleContext ctx = new RuleContext(view, props.toEngineConfig(), clock, from, to);
         List<Model.RuleResult> rs = engine.run(ctx, null);
 

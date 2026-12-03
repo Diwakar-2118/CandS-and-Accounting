@@ -1,12 +1,16 @@
-import { AppBar, Box, Button, CssBaseline, Drawer, GlobalStyles, List, ListItemButton, ListItemText, ThemeProvider, Toolbar, Typography } from '@mui/material';
-import { useMemo, useState } from 'react';
+import { AppBar, Box, Button, Chip, CssBaseline, Drawer, GlobalStyles, List, ListItemButton, ListItemText, ThemeProvider, Toolbar, Typography } from '@mui/material';
+import { useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import FilterBar from './components/FilterBar';
 import { FilterProvider } from './components/FilterContext';
 import Files from './pages/Files';
 import Ledger from './pages/Ledger';
-import { DataQuality, Processors, Recon, Runs } from './pages/Other';
+import { DataQuality, Processors, Runs } from './pages/Other';
+import Recon from './pages/Recon';
+import DataExplorer from './pages/DataExplorer';
+import Login from './pages/Login';
+import { logout, onSessionChange, session, Session } from './api';
 import Overview from './pages/Overview';
 import Executive from './pages/Executive';
 import Transactions from './pages/Transactions';
@@ -15,7 +19,8 @@ import { buildTheme, ColorModeContext, loadMode, saveMode, useColorMode } from '
 
 const NAV: [string, string][] = [
   ['/', 'Executive Summary'], ['/overview', 'Operations overview'], ['/processors', 'Processors'], ['/transactions', 'C&S Transactions'], ['/files', 'Files & Reports'],
-  ['/validation', 'Accounting Validation'], ['/ledger', 'Ledger Health'], ['/recon', 'Reconciliation'],
+  ['/validation', 'Accounting Validation'], ['/ledger', 'Ledger Health'], ['/recon', 'Processor Reconciliation'],
+  ['/data', 'Data Explorer'],
   ['/runs', 'Runs & Alerts'], ['/data-quality', 'Data Quality'],
 ];
 const W = 220;
@@ -30,6 +35,7 @@ function Shell() {
           <Typography variant="h6" sx={{ flex: 1 }}>Toucan C&amp;S and Accounting Monitor (UAT, read-only)</Typography>
           <ExportPdf />
           <ModeToggle />
+          <UserMenu />
         </Toolbar>
       </AppBar>
       <Drawer className="no-print" variant="permanent" sx={{ width: W, '& .MuiDrawer-paper': { width: W } }}>
@@ -44,7 +50,7 @@ function Shell() {
       </Drawer>
       <Box component="main" sx={{ flex: 1, p: 2, minWidth: 0 }}>
         <Toolbar className="no-print" />
-        {loc.pathname !== '/' && <Box className="no-print"><FilterBar /></Box>}
+        {loc.pathname !== '/' && loc.pathname !== '/data' && <Box className="no-print"><FilterBar /></Box>}
         <Routes>
           <Route path="/" element={<Executive />} />
           <Route path="/overview" element={<Overview />} />
@@ -56,6 +62,8 @@ function Shell() {
           <Route path="/recon" element={<Recon />} />
           <Route path="/runs" element={<Runs />} />
           <Route path="/data-quality" element={<DataQuality />} />
+          <Route path="/data" element={<DataExplorer />} />
+          <Route path="*" element={<Executive />} />
         </Routes>
       </Box>
     </Box>
@@ -97,6 +105,17 @@ const printCss = (bg: string) => ({
   '.print-only': { display: 'none' },
 });
 
+function UserMenu() {
+  const s = session();
+  if (!s) return null;
+  return (
+    <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, ml: 1 }}>
+      <Chip size="small" variant="outlined" label={`${s.username} · ${s.roles.join(', ')}`} />
+      <Button color="inherit" onClick={() => logout()}>Sign out</Button>
+    </Box>
+  );
+}
+
 function ModeToggle() {
   const { mode, toggle } = useColorMode();
   return <Button color="inherit" onClick={toggle}>{mode === 'dark' ? 'Light mode' : 'Dark mode'}</Button>;
@@ -106,16 +125,22 @@ function App() {
   const [mode, setMode] = useState<'dark' | 'light'>(loadMode());
   const theme = useMemo(() => buildTheme(mode), [mode]);
   const toggle = () => setMode((m) => { const n = m === 'dark' ? 'light' : 'dark'; saveMode(n); return n; });
+  const [user, setUser] = useState<Session | null>(session());
+  useEffect(() => onSessionChange(setUser), []);
   return (
     <ColorModeContext.Provider value={{ mode, toggle }}>
     <ThemeProvider theme={theme}>
       <CssBaseline />
       <GlobalStyles styles={printCss(theme.palette.background.default)} />
-      <BrowserRouter>
-        <FilterProvider>
-          <Shell />
-        </FilterProvider>
-      </BrowserRouter>
+      {user ? (
+        <BrowserRouter>
+          <FilterProvider key={user.token}>
+            <Shell />
+          </FilterProvider>
+        </BrowserRouter>
+      ) : (
+        <Login />
+      )}
     </ThemeProvider>
     </ColorModeContext.Provider>
   );

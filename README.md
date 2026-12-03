@@ -43,7 +43,18 @@ Then open **Runs & Alerts → Run validation**, or turn on the scheduler with `M
 
 ## Dashboard tips
 
+- **Sign in** on the dashboard's own login page.
+  - Accounts come from `DASH_VIEWER/OPERATOR/ADMIN_PASSWORD`.
+  - Sessions end after 8 hours of inactivity or on **Sign out**.
+  - 5 wrong passwords lock that account for 5 minutes.
+  - Every sign-in, failure and export is in the audit log.
+  - HTTP Basic still works for scripts, e.g. `curl -u viewer:...`.
 - **Executive Summary** is the home page for management. The other screens are operations detail.
+- **Data Explorer** lists every C&S and Accounting dataset with its status (Available / Partial / Last attempt failed), record count and last refresh. You can search, page, open a record with its source, and export any dataset.
+- **Processor Reconciliation** shows each processor separately:
+  - processors covered: SMART_PAY, PAYU, ICICI, Airtel_DQR and Airtel_SQR first, then any others in the data
+  - figures: C&S volume and approval, settled with the scheme, paid out, and confirmed in Accounting
+  - the processor's own recon file vs C&S, once its source is set under `monitor.processor-recon.<PROCESSOR>`
 - **Light / Dark mode** is the button at top right. It is remembered per browser. Add `?theme=light` or `?theme=dark` to a link to force one.
 - **Export PDF** (top right) opens the browser print dialog; choose "Save as PDF". The print layout:
   - is A3 portrait

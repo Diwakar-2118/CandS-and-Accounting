@@ -55,12 +55,10 @@ class RulesTest {
             return mappings;
         }
 
-        public List<ReconTotals> payuRecon() {
-            return List.of();
-        }
+        final Map<String, List<ReconTotals>> recon = new HashMap<>();
 
-        public boolean payuReconConfigured() {
-            return false;
+        public Map<String, List<ReconTotals>> processorRecon() {
+            return recon;
         }
     }
 
@@ -238,6 +236,27 @@ class RulesTest {
         RuleResult s = summary(run("R03", v, EngineConfig.defaults()));
         assertThat(s.outcome()).isEqualTo(Outcome.NOT_EVALUATED);
         assertThat(s.message()).contains("no records");
+    }
+
+    @Test
+    void r16_reconPerProcessor_configuredOnesCompared_othersReportedNotConfigured() {
+        MemView v = new MemView().put(CS_TRANSACTIONS,
+                "{\"id\":1,\"platformType\":\"SMART_PAY\",\"salesDateTime\":\"2026-11-19T10:00:00\",\"txnAmount\":{\"value\":100},\"netAmount\":98}",
+                "{\"id\":2,\"platformType\":\"PAYU\",\"salesDateTime\":\"2026-11-19T10:00:00\",\"txnAmount\":{\"value\":500},\"netAmount\":490}",
+                "{\"id\":3,\"platformType\":\"ICICI\",\"salesDateTime\":\"2026-11-19T11:00:00\",\"txnAmount\":{\"value\":50},\"netAmount\":49}",
+                "{\"id\":4,\"platformType\":\"Airtel_DQR\",\"salesDateTime\":\"2026-11-19T11:00:00\",\"txnAmount\":{\"value\":20},\"netAmount\":20}",
+                "{\"id\":5,\"platformType\":\"Airtel_SQR\",\"salesDateTime\":\"2026-11-19T11:00:00\",\"txnAmount\":{\"value\":30},\"netAmount\":30}");
+        SourceRef file = new SourceRef("RECON", "ext.recon", "smartpay.csv", null, "2026-11-19", null, CLOCK.instant());
+        // SMART_PAY file says 2 transactions; C&S has 1 -> FAIL.
+        v.recon.put("SMART_PAY", List.of(new ReconTotals(LocalDate.of(2026, 11, 19), 2, new java.math.BigDecimal("200"),
+                null, null, null, null, file)));
+        List<RuleResult> rs = run("R16", v, EngineConfig.defaults());
+        assertThat(rs).anyMatch(r -> "SMART_PAY".equals(r.processor()) && r.outcome() == Outcome.FAIL);
+        for (String p : List.of("PAYU", "ICICI", "Airtel_DQR", "Airtel_SQR")) {
+            assertThat(rs).as(p).anyMatch(r -> p.equals(r.processor()) && r.outcome() == Outcome.NOT_EVALUATED
+                    && r.message().contains("not configured for " + p));
+        }
+        assertThat(summary(rs).message()).contains("Airtel_DQR").contains("ICICI");
     }
 
     @Test

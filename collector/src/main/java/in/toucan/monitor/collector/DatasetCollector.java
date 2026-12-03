@@ -107,10 +107,22 @@ public class DatasetCollector {
                         naturalKey(spec, row, h), h, row, retrievedAt));
             }
         }
-        if (truncated) {
+        String warning = null;
+        if (!spec.snapshot() && total != null) {
+            long distinct = records.stream().map(CollectedRecord::naturalKey).distinct().count();
+            if (distinct < records.size() && distinct < total) {
+                // Seen on UAT (chart of accounts: 139 reported, 100 distinct): pages overlapped, so some rows
+                // were never returned. Mark the dataset partial instead of presenting it as complete.
+                truncated = true;
+                warning = "Server paging repeated " + (records.size() - distinct) + " row(s): " + distinct
+                        + " distinct of " + total + " reported";
+                log.warn("{}: {}", spec.key(), warning);
+            }
+        }
+        if (truncated && warning == null) {
             log.warn("{}: stopped at maxPages={} with {} of {} rows", spec.key(), maxPages, rows.size(), total);
         }
-        return new CollectionResult(spec.key(), spec.path(), params, true, null, records, total, truncated, retrievedAt);
+        return new CollectionResult(spec.key(), spec.path(), params, true, warning, records, total, truncated, retrievedAt);
     }
 
     static boolean isNoRecords(String message) {

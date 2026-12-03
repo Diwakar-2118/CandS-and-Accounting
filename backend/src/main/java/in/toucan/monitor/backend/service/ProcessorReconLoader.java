@@ -15,35 +15,47 @@ import java.nio.file.Path;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
 /**
- * Loads PayU recon CSV files from a configured directory and aggregates them per business date.
- * Disabled until the business confirms the source location AND the column names (monitor.payu-recon.columns:
- * date, amount, processingFee, serviceTax, settlementAmount, netAmount). Nothing is assumed.
+ * Loads each processor's recon CSV files (SMART_PAY, PAYU, ICICI, Airtel_DQR, Airtel_SQR, ...) from the
+ * directory configured for it under monitor.processor-recon.&lt;PROCESSOR&gt; and aggregates them per business
+ * date. A processor is "configured" only when it is enabled, has a directory, and names its date and amount
+ * columns (monitor.processor-recon.X.columns: date, amount, processingFee, serviceTax, settlementAmount,
+ * netAmount). Nothing about file layout is assumed.
  */
 @Service
-public class PayuReconLoader {
+public class ProcessorReconLoader {
 
-    private static final Logger log = LoggerFactory.getLogger(PayuReconLoader.class);
+    private static final Logger log = LoggerFactory.getLogger(ProcessorReconLoader.class);
     static final List<String> REQUIRED = List.of("date", "amount");
 
-    private final MonitorProperties.PayuRecon cfg;
+    private final Map<String, MonitorProperties.ReconSource> sources;
 
-    public PayuReconLoader(MonitorProperties props) {
-        this.cfg = props.getPayuRecon();
+    public ProcessorReconLoader(MonitorProperties props) {
+        this.sources = props.getProcessorRecon();
     }
 
-    public boolean configured() {
-        return cfg.isEnabled() && cfg.getDirectory() != null
-                && REQUIRED.stream().allMatch(k -> cfg.getColumns().containsKey(k));
+    static boolean configured(MonitorProperties.ReconSource s) {
+        return s != null && s.isEnabled() && s.getDirectory() != null
+                && REQUIRED.stream().allMatch(k -> s.getColumns().containsKey(k));
     }
 
-    public List<Model.ReconTotals> load() {
-        if (!configured()) return List.of();
+    /** Processor codes with a usable recon source. */
+    public Set<String> configuredProcessors() {
+        Set<String> out = new TreeSet<>();
+        sources.forEach((p, s) -> { if (configured(s)) out.add(p); });
+        return out;
+    }
+
+    /** Totals per configured processor (an empty list = configured but no readable rows). */
+    public Map<String, List<Model.ReconTotals>> load() {
+        Map<String, List<Model.ReconTotals>> out = new TreeMap<>();
+        sources.forEach((p, s) -> { if (configured(s)) out.put(p, load(p, s)); });
+        return out;
+    }
+
+    private List<Model.ReconTotals> load(String processor, MonitorProperties.ReconSource cfg) {
         Map<LocalDate, Agg> byDate = new HashMap<>();
         DateTimeFormatter df = DateTimeFormatter.ofPattern(cfg.getDateFormat());
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(Path.of(cfg.getDirectory()), cfg.getFileGlob())) {
@@ -54,7 +66,7 @@ public class PayuReconLoader {
                 Map<String, Integer> idx = new HashMap<>();
                 cfg.getColumns().forEach((logical, col) -> idx.put(logical, header.indexOf(col)));
                 if (idx.get("date") < 0 || idx.get("amount") < 0) {
-                    log.warn("PayU recon file {} lacks configured date/amount columns", file.getFileName());
+                    log.warn("{} recon file {} lacks the configured date/amount columns", processor, file.getFileName());
                     continue;
                 }
                 for (String line : lines.subList(1, lines.size())) {
@@ -76,12 +88,12 @@ public class PayuReconLoader {
                 }
             }
         } catch (IOException e) {
-            log.warn("PayU recon directory unreadable: {}", e.getMessage());
+            log.warn("{} recon directory unreadable: {}", processor, e.getMessage());
             return List.of();
         }
         List<Model.ReconTotals> out = new ArrayList<>();
         byDate.forEach((d, a) -> out.add(new Model.ReconTotals(d, a.count, a.amount, a.fees, a.tax, a.settle,
-                a.hasNet ? a.net : null, new Model.SourceRef("PAYU_RECON", "ext.payu_recon",
+                a.hasNet ? a.net : null, new Model.SourceRef("RECON_FILE", "ext.recon." + processor,
                 a.file.toString(), null, d.toString(), null, Instant.now()))));
         return out;
     }

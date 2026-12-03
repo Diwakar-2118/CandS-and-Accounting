@@ -33,13 +33,13 @@ public class DbDataView implements DataView {
     private final LocalDate from;
     private final LocalDate to;
     private final List<Model.TtMapping> mappings;
-    private final PayuReconLoader payu;
+    private final ProcessorReconLoader recon;
     private final Map<String, List<Model.Rec>> cache = new HashMap<>();
     private final Map<String, Model.DatasetState> states = new HashMap<>();
 
     public DbDataView(Repos.SnapshotRepo snapshots, Repos.SourceRecordRepo records, Repos.TxnRepo txns,
                       ObjectMapper om, LocalDate from, LocalDate to, List<Model.TtMapping> mappings,
-                      PayuReconLoader payu) {
+                      ProcessorReconLoader recon) {
         this.snapshots = snapshots;
         this.records = records;
         this.txns = txns;
@@ -47,7 +47,7 @@ public class DbDataView implements DataView {
         this.from = from;
         this.to = to;
         this.mappings = mappings;
-        this.payu = payu;
+        this.recon = recon;
     }
 
     @Override
@@ -60,7 +60,8 @@ public class DbDataView implements DataView {
         if (latest.isEmpty()) return Model.DatasetState.unavailable("never collected");
         List<DatasetSnapshotEntity> sameRun = snapshots.findByDatasetAndRunId(ds, latest.get().runId);
         boolean anyOk = sameRun.stream().anyMatch(s -> s.ok);
-        String err = sameRun.stream().filter(s -> !s.ok).map(s -> s.error).findFirst().orElse(null);
+        String err = sameRun.stream().filter(s -> !s.ok).map(s -> s.error).findFirst()
+                .orElse(sameRun.stream().filter(s -> s.truncated && s.error != null).map(s -> s.error).findFirst().orElse(null));
         boolean truncated = sameRun.stream().anyMatch(s -> s.truncated);
         Instant lastOk = snapshots.findFirstByDatasetAndOkTrueOrderByIdDesc(ds).map(s -> s.retrievedAt).orElse(null);
         return new Model.DatasetState(anyOk, err, lastOk, truncated);
@@ -110,13 +111,8 @@ public class DbDataView implements DataView {
     }
 
     @Override
-    public List<Model.ReconTotals> payuRecon() {
-        return payu.load();
-    }
-
-    @Override
-    public boolean payuReconConfigured() {
-        return payu.configured();
+    public Map<String, List<Model.ReconTotals>> processorRecon() {
+        return recon.load();
     }
 
     public Map<String, CsTxnEntity> windowTxnsByKey() {

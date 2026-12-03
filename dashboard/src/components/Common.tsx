@@ -4,7 +4,7 @@ import {
 } from '@mui/material';
 import { ReactNode, useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { exportUrl, Kpi, Row } from '../api';
+import { download, Kpi, Row } from '../api';
 import { statusColor } from '../palette';
 
 /** Status chip: colour is never alone - the label is always shown. */
@@ -39,10 +39,18 @@ export function Loadable({ state, children }: { state: { error?: string; loading
 }
 
 export function ExportButtons({ list, params }: { list: string; params: Record<string, string | undefined> }) {
+  const [busy, setBusy] = useState<string>();
+  const [err, setErr] = useState<string>();
+  const run = (fmt: 'csv' | 'xlsx') => {
+    setBusy(fmt);
+    setErr(undefined);
+    download(list, fmt, params).catch((e: Error) => setErr(e.message)).finally(() => setBusy(undefined));
+  };
   return (
-    <Box sx={{ display: 'flex', gap: 1 }}>
-      <Button size="small" href={exportUrl(list, 'csv', params)}>CSV</Button>
-      <Button size="small" href={exportUrl(list, 'xlsx', params)}>XLSX</Button>
+    <Box className="no-print" sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+      <Button size="small" disabled={!!busy} onClick={() => run('csv')}>{busy === 'csv' ? 'Exporting…' : 'CSV'}</Button>
+      <Button size="small" disabled={!!busy} onClick={() => run('xlsx')}>{busy === 'xlsx' ? 'Exporting…' : 'XLSX'}</Button>
+      {err && <Typography variant="caption" color="error">{err}</Typography>}
     </Box>
   );
 }
@@ -79,11 +87,11 @@ export function DataTable({ rows, columns, onRow, title, exportList, exportParam
       {rows.length === 0 ? <Typography color="text.secondary">No rows.</Typography> : (
         <TableContainer sx={{ maxWidth: '100%', overflowX: 'auto' }}>
           <Table size="small">
-            <TableHead><TableRow>{cols.map((c) => <TableCell key={c}>{c}</TableCell>)}<TableCell /></TableRow></TableHead>
+            <TableHead><TableRow>{cols.map((c) => <TableCell key={c} sx={{ whiteSpace: 'nowrap', fontWeight: 700 }}>{c}</TableCell>)}<TableCell /></TableRow></TableHead>
             <TableBody>
               {rows.slice(page * size, page * size + size).map((r, i) => (
                 <TableRow key={i} hover>
-                  {cols.map((c) => <TableCell key={c}>{STATUS_COLS.has(c) ? <StatusChip value={r[c]} /> : fmt(r[c])}</TableCell>)}
+                  {cols.map((c) => <TableCell key={c} sx={{ whiteSpace: 'nowrap' }}>{STATUS_COLS.has(c) ? <StatusChip value={r[c]} /> : fmt(r[c])}</TableCell>)}
                   <TableCell><Button size="small" onClick={() => (onRow ? onRow(r) : setDetail(r))}>View details</Button></TableCell>
                 </TableRow>
               ))}

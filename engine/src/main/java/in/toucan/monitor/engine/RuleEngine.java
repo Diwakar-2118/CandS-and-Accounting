@@ -43,7 +43,7 @@ public class RuleEngine {
                 new AccountingInternalRules.AdjustmentBalanced(),
                 new AccountingInternalRules.PeriodHealth(),
                 new AccountingInternalRules.RunningBalance(),
-                new ReconRules.PayuRecon()));
+                new ReconRules.ProcessorRecon()));
     }
 
     public List<Rule> rules() {

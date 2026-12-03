@@ -121,6 +121,51 @@ class MonitorIntegrationTest {
         assertThat(r.finishedAt).isNotNull();
     }
 
+    @Test
+    void loginPageTokenFlow_lockout_dataExplorer_andProcessorRecon() throws Exception {
+        // Wrong password: 401, and no WWW-Authenticate header so browsers show no pop-up.
+        var bad = mvc.perform(post("/api/auth/login").contentType("application/json")
+                .content("{\"username\":\"viewer\",\"password\":\"nope\"}")).andExpect(status().isUnauthorized()).andReturn();
+        assertThat(bad.getResponse().getHeader("WWW-Authenticate")).isNull();
+
+        // Correct password: token + roles.
+        JsonNode ok = om.readTree(mvc.perform(post("/api/auth/login").contentType("application/json")
+                        .content("{\"username\":\"viewer\",\"password\":\"viewer-pw\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        String token = ok.path("token").asText();
+        assertThat(token).hasSizeGreaterThan(30);
+        assertThat(ok.path("roles").get(0).asText()).isEqualTo("VIEWER");
+
+        // Token works for reads, including the Data Explorer and the per-processor recon.
+        mvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        JsonNode ds = om.readTree(mvc.perform(get("/api/datasets").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        assertThat(ds.size()).isEqualTo(in.toucan.monitor.collector.Datasets.all().size());
+        mvc.perform(get("/api/datasets/cs.transactions/records?q=R1").header("Authorization", "Bearer " + token))
+                .andExpect(status().isOk());
+        JsonNode recon = om.readTree(mvc.perform(get("/api/recon/processors?from=2026-11-01&to=2026-11-20")
+                .header("Authorization", "Bearer " + token)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        java.util.List<String> order = new java.util.ArrayList<>();
+        recon.forEach(r -> order.add(r.path("processor").asText()));
+        assertThat(order).startsWith("SMART_PAY", "PAYU", "ICICI", "Airtel_DQR", "Airtel_SQR");
+        assertThat(recon.get(0).path("reconStatus").asText()).isEqualTo("Recon file not configured");
+
+        // Viewer token still cannot start runs.
+        mvc.perform(post("/api/runs").header("Authorization", "Bearer " + token)).andExpect(status().isForbidden());
+
+        // Sign out revokes the token.
+        mvc.perform(post("/api/auth/logout").header("Authorization", "Bearer " + token)).andExpect(status().isOk());
+        mvc.perform(get("/api/kpis").header("Authorization", "Bearer " + token)).andExpect(status().isUnauthorized());
+
+        // Five failures lock the account, even for the right password, for a few minutes.
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post("/api/auth/login").contentType("application/json")
+                    .content("{\"username\":\"operator\",\"password\":\"wrong\"}"));
+        }
+        mvc.perform(post("/api/auth/login").contentType("application/json")
+                .content("{\"username\":\"operator\",\"password\":\"operator-pw\"}")).andExpect(status().isTooManyRequests());
+    }
+
     static JsonNode find(JsonNode arr, String key) {
         for (JsonNode n : arr) if (key.equals(n.path("key").asText())) return n;
         throw new AssertionError("KPI " + key + " missing");

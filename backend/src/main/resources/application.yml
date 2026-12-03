@@ -45,8 +45,15 @@ monitor:
   #   payment.amount: [paymentAmount]
   #   posting.ttCode: [subModule]
   payu-platform-values: [PAYU]
-  payu-recon:
-    enabled: false
+  # ---- Recon file source per processor (platformType). Unset = "Recon file not configured" for that
+  # processor. Column names are the business's, never assumed. Example:
+  # processor-recon:
+  #   SMART_PAY:  { enabled: true, directory: /data/recon/smartpay, file-glob: "*.csv", date-format: yyyy-MM-dd,
+  #                 columns: { date: TXN_DATE, amount: TXN_AMOUNT, netAmount: NET_AMOUNT } }
+  #   PAYU:       { enabled: true, directory: /data/recon/payu, ... }
+  #   ICICI:      { enabled: true, directory: /data/recon/icici, ... }
+  #   Airtel_DQR: { enabled: true, directory: /data/recon/airtel-dqr, ... }
+  #   Airtel_SQR: { enabled: true, directory: /data/recon/airtel-sqr, ... }
   schedule:
     enabled: ${MONITOR_SCHEDULE_ENABLED:false}
     transactions: ${MONITOR_CRON_TRANSACTIONS:0 */15 * * * *}

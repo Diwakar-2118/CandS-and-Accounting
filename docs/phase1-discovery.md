@@ -22,7 +22,7 @@ The brief assumed Keycloak directly. The host bundle shows that the UI authentic
 
 The **Accounting API is same-origin with its UI**: `getBaseUrl()` = `window.location` origin, so the base is `https://ops-accounting.testtoucanpay.in` + `messageID`.
 
-Other apps declared in the same bundle (not used): ops-recon, ops-reports, ops-disputes and ops-casemgmt. **ops-recon is the likely home of the PayU recon file** (to confirm).
+Other apps declared in the same bundle (not used): ops-recon, ops-reports, ops-disputes and ops-casemgmt. **ops-recon is the likely home of the processor recon files** (SMART_PAY, PAYU, ICICI, Airtel_DQR, Airtel_SQR; to confirm).
 
 ## Request conventions
 
@@ -94,7 +94,7 @@ The guard also blocks every other path that is not on its allowlist.
 1. Response field names for the fee breakdown (MDR, CGST, SGST, fee and payment amount) and for the payment amount on `getAllMerPay`. Rules R01 and R02 stay NOT_EVALUATED until `monitor.fields.*` is set.
 2. Whether `subModule` in RRN postings is the TT code. R09 stays NOT_EVALUATED until `monitor.fields.posting.ttCode` is set.
 3. The value format `getDetailsEntry` expects in `entryType` (ledger name or code) → `monitor.statement-ledgers`.
-4. The PayU recon file's location (ops-recon? Payment Files? SFTP?) and its columns → `monitor.payu-recon`.
+4. Where each processor's recon file lives (SMART_PAY, PAYU, ICICI, Airtel_DQR, Airtel_SQR: ops-recon? Payment Files? SFTP?) and its columns → `monitor.processor-recon.<PROCESSOR>`.
 5. UPI MSR/MPR: is it UPI Summary BDF plus `Merchant_Payout_Report` payment files, or does it live in ops-recon?
 6. Business calendar for expected files and reports, JV window, and posting SLAs per TT code.
 7. What "AP" stands for in the account-group prefixes.
